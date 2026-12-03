@@ -6,6 +6,10 @@
 
 **Live site:** https://kennedyjohnson.github.io/metro-transit-delays/
 
+A quick look at the live site. Click it for the full-quality video.
+
+[![Will my bus be late? on an iPhone: picking a route and stop, then seeing how late each departure usually runs](media/demo.gif)](media/demo.mp4)
+
 Pick a Twin Cities Metro Transit route, direction, stop, day and time. For each scheduled departure, the site shows:
 - how late it usually runs;
 - the chance it's 5+ minutes late;
