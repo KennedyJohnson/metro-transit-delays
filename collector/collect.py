@@ -22,7 +22,9 @@ import requests
 from google.transit import gtfs_realtime_pb2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "model"))
 from common import gtfs  # noqa: E402
+import validate  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 # raw snapshots live on the repo's `data` branch; the workflows check it out and point RAW_DIR at it
@@ -114,6 +116,7 @@ def main():
     df = clean(add_schedule(df, load_positions()))
     if df.empty:
         sys.exit("feed had no usable trip updates")
+    validate.check_feed(df)
     day = datetime.fromtimestamp(ts, TZ).strftime("%Y-%m-%d")
     RAW.mkdir(parents=True, exist_ok=True)
     out = RAW / f"{day}.csv"

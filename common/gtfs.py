@@ -7,9 +7,19 @@ import numpy as np
 import pandas as pd
 import requests
 
+from .checks import SchemaError
+
 ROOT = Path(__file__).resolve().parent.parent
 GTFS_DIR = ROOT / "data" / "gtfs"
 GTFS_URL = "https://svc.metrotransit.org/mtgtfs/gtfs.zip"
+# Columns the collector and the export job read. A rename upstream must fail here, naming the field,
+# instead of surfacing later as an all-empty column in the model inputs.
+REQUIRED = {
+    "routes.txt": ["route_id", "route_short_name", "route_long_name"],
+    "trips.txt": ["trip_id", "route_id", "service_id", "direction_id", "trip_headsign"],
+    "stop_times.txt": ["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"],
+    "stops.txt": ["stop_id", "stop_name"],
+}
 
 
 def ensure_zip(max_age_s=86400) -> Path:
@@ -26,6 +36,12 @@ def read(z: Path, name: str, usecols=None) -> pd.DataFrame | None:
     with zipfile.ZipFile(z) as zf:
         if name not in zf.namelist():
             return None
+        with zf.open(name) as f:
+            header = pd.read_csv(f, nrows=0, encoding="utf-8-sig")
+        header.columns = header.columns.str.strip()
+        missing = [c for c in [*REQUIRED.get(name, []), *(usecols or [])] if c not in header.columns]
+        if missing:
+            raise SchemaError(f"{name}: missing column(s) {missing}; Metro Transit changed the static GTFS schema")
         with zf.open(name) as f:
             df = pd.read_csv(f, dtype=str, usecols=usecols, encoding="utf-8-sig")
     df.columns = df.columns.str.strip()

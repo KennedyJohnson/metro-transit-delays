@@ -12,6 +12,7 @@
 """
 import json
 import os
+import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "model")]
 import features as F  # noqa: E402
 import trees  # noqa: E402
+import validate  # noqa: E402
 from common import gtfs  # noqa: E402
 
 # raw snapshots live on the repo's `data` branch; the workflows check it out and point RAW_DIR at it
@@ -54,14 +56,41 @@ def train_sample(df: pd.DataFrame, n: int | None = None):
     return np.sort(np.random.default_rng(2).choice(df.index.to_numpy(), n, replace=False))
 
 
+def stage() -> Path:
+    """Where this run's export is built. It only replaces docs/data once every check has passed."""
+    return OUT.with_name(OUT.name + ".new")
+
+
 def write(name, obj):
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / name).write_text(json.dumps(obj, separators=(",", ":"), default=str))
+    p = stage() / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, separators=(",", ":"), default=str))
+    os.replace(tmp, p)  # a crash mid-write leaves the previous staged file, never a truncated one
 
 
 def read_json(name):
+    """Read the published export (never this run's staging area), so live scoring uses what the site served."""
     p = OUT / name
     return json.loads(p.read_text()) if p.exists() else None
+
+
+def publish(names: list[str] | None = None):
+    """Validate the staged export, then move it into docs/data. A failed run leaves the live site untouched.
+
+    names: publish only these staged files (the stale flag), leaving the rest of the last good export alone."""
+    st = stage()
+    if names is None:
+        print(validate.check_outputs(st))
+        files = [p for p in st.rglob("*") if p.is_file()]
+    else:
+        validate.check_meta(st / "meta.json", allow_stale=True)
+        files = [st / n for n in names]
+    for f in sorted(files):
+        dest = OUT / f.relative_to(st)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(f, dest)  # atomic per file on the same filesystem
+    shutil.rmtree(st, ignore_errors=True)
 
 
 def get_weather(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame | None:
@@ -183,7 +212,6 @@ def export_schedules(z: Path, st: dict | None, rec: pd.Series | None):
     stop_stats = st["stop"] if st else pd.DataFrame(columns=list(F.TARGETS))
     r4 = lambda v: None if v is None or pd.isna(v) else round(float(v), 4)  # noqa: E731
 
-    (OUT / "routes").mkdir(parents=True, exist_ok=True)
     listing = []
     for r in routes.itertuples():
         rp = pos[pos.route_id == r.route_id]
@@ -223,7 +251,7 @@ def export_schedules(z: Path, st: dict | None, rec: pd.Series | None):
                              "late": r4(rs.late) if rs is not None else None, "early": r4(rs.early) if rs is not None else None,
                              "recent7": r4(rec.get(key)) if rec is not None else None})
         body["svc"] = list(svc_index)
-        (OUT / "routes" / f"{fname}.json").write_text(json.dumps(body, separators=(",", ":")))
+        write(f"routes/{fname}.json", body)
         short = r.route_short_name if isinstance(r.route_short_name, str) else ""
         long_ = r.route_long_name if isinstance(r.route_long_name, str) else ""
         listing.append({"id": r.route_id, "file": fname, "short": short, "long": long_, "dirs": dir_list})
@@ -244,13 +272,17 @@ def main():
     if len(df):
         newest = pd.Timestamp(int(df.ts.max()), unit="s", tz="UTC")
         if pd.Timestamp.now(tz="UTC") - newest > pd.Timedelta(hours=STALE_HOURS):
-            write("meta.json", meta_old | {"stale_since": newest.isoformat()})
+            # A stale flag is the one thing a failed run may publish: the last good model stays in place.
+            write("meta.json", meta_old | meta | {"model": meta_old.get("model", False),
+                                                  "stale_since": newest.isoformat()})
+            publish(["meta.json"])
             raise SystemExit(f"collector hasn't recorded anything since {newest}; check collect.yml")
 
     z = gtfs.ensure_zip()
     if days < MIN_DAYS:
         n = export_schedules(z, None, None)
         write("meta.json", meta | {"model": False})
+        publish()
         print(f"{days} days of data (need {MIN_DAYS}); exported schedules for {n} routes")
         return
 
@@ -285,6 +317,7 @@ def main():
     n = export_schedules(z, st, rec_now)
     write("meta.json", meta | {"model": True, "trained_through": f"{last:%Y-%m-%d}", "global": st["global"],
                                "features": F.FEATURES})
+    publish()
     print(f"trained on {len(X):,} of {len(df):,} observations over {days} days; exported {n} routes")
 
 
