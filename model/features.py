@@ -111,7 +111,10 @@ def stats(df: pd.DataFrame, hour_prior: bool = True) -> dict:
     """Smoothed historical means and rates, each shrunk toward the group right above it: route/direction toward
     the whole system, trips toward their route at the same hour (a thin trip borrows from its neighbours leaving
     at the same time before falling back to the route), stops toward the route. hour_prior=False shrinks trips
-    straight to the route, for measuring what the closer prior is worth."""
+    straight to the route, for measuring what the closer prior is worth.
+
+    Shrinkage is the additive (sum + K*prior) / (n + K) form; see Efron & Morris (1975) on Stein estimation.
+    """
     out = {"global": {t: float(df[t].mean()) for t in TARGETS}}
     rd = {}
     for t in TARGETS:
