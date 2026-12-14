@@ -76,6 +76,8 @@ function fillDays() {
 
 async function chooseRoute(id, dir, stop) {
   sel.r = id || null;
+  // A new route invalidates the old direction and stop; they only come back via the `dir`/`stop` arguments.
+  sel.d = sel.s = null;
   $("route").value = id || "";
   $("dir-field").hidden = $("stop-field").hidden = $("when-field").hidden = $("results").hidden = true;
   if (!id) return;
@@ -88,6 +90,8 @@ async function chooseRoute(id, dir, stop) {
 }
 
 async function chooseDir(d, stop) {
+  // Clicking the direction that's already picked should keep your stop, not send you back to the stop list.
+  const keep = d != null && d === sel.d ? sel.s : null;
   sel.d = d;
   const body = await routeBody(sel.r);
   const keys = Object.keys(body.dirs);
@@ -97,7 +101,7 @@ async function chooseDir(d, stop) {
   $("stop").replaceChildren(el("option", { value: "", textContent: "Choose your stop" }),
     ...stops.map((s, i) => el("option", { value: s[0], textContent: `${i + 1}. ${s[1]}` })));
   $("stop-field").hidden = false;
-  chooseStop(stop && stops.some((s) => s[0] === stop) ? stop : null);
+  chooseStop(stop && stops.some((s) => s[0] === stop) ? stop : keep && stops.some((s) => s[0] === keep) ? keep : null);
 }
 
 function chooseStop(s) {
