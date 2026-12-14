@@ -129,13 +129,14 @@ def published_stats() -> tuple[dict, pd.Series] | None:
             key = f"{r['id']}|{d}"
             for s in body["stops"]:
                 if s[2] is not None:
-                    stop[f"{key}|{s[0]}"] = s[2]
+                    stop[f"{key}|{s[0]}"] = dict(delay_min=s[2], late=s[3] if len(s) > 3 else None,
+                                                early=s[4] if len(s) > 4 else None)
             for t in body["trips"]:
                 for dt, v in (t.get("h") or {}).items():
                     trip[f"{key}|{dt}|{t['start']}"] = dict(delay_min=v[0], late=v[1], early=v[2], n=v[3])
     st = {"global": meta["global"], "rd": pd.DataFrame.from_dict(rd, orient="index"),
           "trip": pd.DataFrame.from_dict(trip, orient="index", columns=["delay_min", "late", "early", "n"]),
-          "stop": pd.DataFrame.from_dict({"delay_min": stop})}
+          "stop": pd.DataFrame.from_dict(stop, orient="index", columns=list(F.TARGETS))}
     return st, pd.Series(rec, dtype=float)
 
 
@@ -179,7 +180,7 @@ def export_schedules(z: Path, st: dict | None, rec: pd.Series | None):
     dir_names = {} if dirs_txt is None else {(r.route_id, int(r.direction_id)): r.direction for r in dirs_txt.itertuples()}
     rd_stats = st["rd"] if st else pd.DataFrame()
     trip_stats = st["trip"] if st else pd.DataFrame()
-    stop_stats = st["stop"].delay_min if st else pd.Series(dtype=float)
+    stop_stats = st["stop"] if st else pd.DataFrame(columns=list(F.TARGETS))
     r4 = lambda v: None if v is None or pd.isna(v) else round(float(v), 4)  # noqa: E731
 
     (OUT / "routes").mkdir(parents=True, exist_ok=True)
@@ -198,7 +199,8 @@ def export_schedules(z: Path, st: dict | None, rec: pd.Series | None):
             col = {s: i for i, s in enumerate(order.index)}
             heads = trips_[(trips_.route_id == r.route_id) & (trips_.direction_id == d)].trip_headsign
             name = dir_names.get((r.route_id, int(d))) or (heads.mode().iat[0] if heads.notna().any() else f"Direction {d}")
-            stop_rows = [[s, stops.get(s, s), r4(stop_stats.get(f"{key}|{s}"))] for s in order.index]
+            stop_rows = [[s, stops.get(s, s), *(r4(stop_stats[c].get(f"{key}|{s}")) if len(stop_stats) else None
+                                               for c in F.TARGETS)] for s in order.index]
             trip_rows = []
             for tid, tp in dp.groupby("trip_id"):
                 times = [None] * len(col)

@@ -1,8 +1,9 @@
 """Observations -> per-departure features. docs/app.js `featureRow()` mirrors `build()` exactly; keep them in sync.
 
 Every feature is known before the day of travel: when the bus is scheduled at the stop, where the stop falls in
-the trip, how late this route/direction, this scheduled trip and this stop have run historically (smoothed
-means), how late the route ran over the past week, and the weather forecast for that hour.
+the trip, how late this route/direction, this scheduled trip and this stop have run historically (each shrunk
+toward its own wider group), how often this stop runs 5+ min late or leaves early, how late the route ran over
+the past week, and the weather forecast for that hour.
 """
 from datetime import date, datetime
 from pathlib import Path
@@ -19,12 +20,14 @@ def today() -> date:
     """Today's service date in Minneapolis, not the machine's: CI runners are on UTC, which is already
     tomorrow for six hours of every evening here."""
     return datetime.now(TZ).date()
-K = 20  # smoothing strength: a trip/stop needs ~20 observations before its own history outweighs its route's
+K = 20  # smoothing strength: a trip/stop needs ~20 observations before its own history outweighs its wider group
 LATE, EARLY = 300, -60  # 5+ min late; left 1+ min early
 MAX_AHEAD_MIN = 10  # an observation is the bus nearing its next stop, not a forecast far ahead
 WX = ["temperature_2m", "precipitation", "snowfall", "wind_speed_10m"]
 FEATURES = ["hour", "dow", "holiday", "progress", "stop_idx", "start_hour", "rd_mean", "rd_late", "rd_early",
-            "trip_mean", "trip_late", "trip_early", "trip_n", "stop_mean", "recent7", *WX]
+            "trip_mean", "trip_late", "trip_early", "trip_n",
+            "stop_mean", "stop_late", "stop_early", "recent7", *WX]
+TARGETS = ("delay_min", "late", "early")  # the three things history is summarised for
 
 
 def daytype(dates: pd.Series) -> pd.Series:
@@ -98,26 +101,41 @@ def _smooth(g, prior):
     return (g["sum"] + K * prior) / (g["n"] + K)
 
 
-def stats(df: pd.DataFrame) -> dict:
-    """Smoothed historical means. Route/direction shrinks toward the overall mean; trips and stops shrink toward
-    their route/direction."""
-    out = {"global": {t: float(df[t].mean()) for t in ("delay_min", "late", "early")}}
+def start_hour(trip_start_s: pd.Series) -> pd.Series:
+    """Hour a trip leaves its first stop, 0-23. Trips scheduled past midnight keep counting up in GTFS
+    (25:10), so wrap: they run in the same hour as yesterday's 01:10 trip."""
+    return (trip_start_s // 3600).astype(int) % 24
+
+
+def stats(df: pd.DataFrame, hour_prior: bool = True) -> dict:
+    """Smoothed historical means and rates, each shrunk toward the group right above it: route/direction toward
+    the whole system, trips toward their route at the same hour (a thin trip borrows from its neighbours leaving
+    at the same time before falling back to the route), stops toward the route. hour_prior=False shrinks trips
+    straight to the route, for measuring what the closer prior is worth."""
+    out = {"global": {t: float(df[t].mean()) for t in TARGETS}}
     rd = {}
-    for t in ("delay_min", "late", "early"):
-        g = df.groupby("rd")[t].agg(sum="sum", n="size")
-        rd[t] = _smooth(g, out["global"][t])
+    for t in TARGETS:
+        rd[t] = _smooth(df.groupby("rd")[t].agg(sum="sum", n="size"), out["global"][t])
     out["rd"] = pd.DataFrame(rd)
-    trip = {}
     tg = df.groupby("trip_key")
-    rd_of_trip = tg.rd.first()
-    for t in ("delay_min", "late", "early"):
+    if hour_prior:
+        hg = df.groupby(["rd", start_hour(df.trip_start_s).rename("hour")])
+        hour = pd.DataFrame({t: _smooth(hg[t].agg(sum="sum", n="size"),
+                                        out["rd"][t].reindex(hg.rd.first()).to_numpy()) for t in TARGETS})
+        prior = hour.reindex(pd.MultiIndex.from_arrays(
+            [tg.rd.first().to_numpy(), start_hour(tg.trip_start_s.first()).to_numpy()], names=["rd", "hour"]))
+    else:
+        prior = out["rd"].reindex(tg.rd.first())
+    trip = {}
+    for t in TARGETS:
         g = tg[t].agg(sum="sum", n="size")
-        trip[t] = _smooth(g, out["rd"][t].reindex(rd_of_trip).to_numpy())
+        trip[t] = _smooth(g, prior[t].to_numpy())
     trip["n"] = tg.size()
     out["trip"] = pd.DataFrame(trip)
     sg = df.groupby("stop_key")
-    g = sg.delay_min.agg(sum="sum", n="size")
-    out["stop"] = _smooth(g, out["rd"].delay_min.reindex(sg.rd.first()).to_numpy()).rename("delay_min").to_frame()
+    rd_of_stop = sg.rd.first()
+    out["stop"] = pd.DataFrame({t: _smooth(sg[t].agg(sum="sum", n="size"),
+                                          out["rd"][t].reindex(rd_of_stop).to_numpy()) for t in TARGETS})
     return out
 
 
@@ -146,16 +164,19 @@ def build(rows: pd.DataFrame, st: dict, rec: pd.Series, weather: pd.DataFrame | 
     X["stop_idx"] = rows.stop_idx
     X["start_hour"] = rows.trip_start_s / 3600
     rd = st["rd"].reindex(rows.rd)
-    X["rd_mean"], X["rd_late"], X["rd_early"] = (rd[t].to_numpy() for t in ("delay_min", "late", "early"))
+    X["rd_mean"], X["rd_late"], X["rd_early"] = (rd[t].to_numpy() for t in TARGETS)
     g = st["global"]
     for c, t in [("rd_mean", "delay_min"), ("rd_late", "late"), ("rd_early", "early")]:
         X[c] = X[c].fillna(g[t])
     tr = st["trip"].reindex(rows.trip_key)
-    for c, t, fb in [("trip_mean", "delay_min", "rd_mean"), ("trip_late", "late", "rd_late"), ("trip_early", "early", "rd_early")]:
+    for c, t, fb in [("trip_mean", "delay_min", "rd_mean"), ("trip_late", "late", "rd_late"),
+                     ("trip_early", "early", "rd_early")]:
         X[c] = np.where(np.isnan(tr[t].to_numpy()), X[fb], tr[t].to_numpy())
     X["trip_n"] = np.log1p(tr["n"].fillna(0).to_numpy())
-    sm = st["stop"].delay_min.reindex(rows.stop_key).to_numpy()
-    X["stop_mean"] = np.where(np.isnan(sm), X.rd_mean, sm)
+    sp = st["stop"].reindex(rows.stop_key)
+    for c, t, fb in [("stop_mean", "delay_min", "rd_mean"), ("stop_late", "late", "rd_late"),
+                     ("stop_early", "early", "rd_early")]:
+        X[c] = np.where(np.isnan(sp[t].to_numpy()), X[fb], sp[t].to_numpy())
     X["recent7"] = rec.reindex(pd.MultiIndex.from_arrays([rows.rd, rows.date])).to_numpy()
     if weather is not None and len(weather):
         when = rows.date + pd.to_timedelta((rows.sched_s // 3600).astype(int), unit="h")
@@ -168,7 +189,8 @@ def build(rows: pd.DataFrame, st: dict, rec: pd.Series, weather: pd.DataFrame | 
     return X[FEATURES].astype(float)
 
 
-def oof_stats_features(df: pd.DataFrame, rec, weather, folds=5, seed=0, rows=None) -> pd.DataFrame:
+def oof_stats_features(df: pd.DataFrame, rec, weather, folds=5, seed=0, rows=None,
+                       hour_prior: bool = True) -> pd.DataFrame:
     """Training features with out-of-fold history stats (folds are whole days, so a trip's own outcome that day
     never feeds its own features). rows: build features for only these index labels (a training sample), while
     the history stats still come from all of df."""
@@ -181,5 +203,5 @@ def oof_stats_features(df: pd.DataFrame, rec, weather, folds=5, seed=0, rows=Non
     for k in range(folds):
         m = tfold == k
         if m.any():
-            parts.append(build(target[m], stats(df[fold != k]), rec, weather))
+            parts.append(build(target[m], stats(df[fold != k], hour_prior), rec, weather))
     return pd.concat(parts).loc[target.index]
