@@ -26,3 +26,13 @@ python -m http.server -d docs 8000
 ```
 
 Data: Metro Transit (not affiliated). Weather: Open-Meteo (CC BY 4.0). Code: MIT.
+
+## Methods and sources
+
+- **Model:** three LightGBM gradient-boosted trees — typical delay (L1), P(5+ min late), P(1+ min early); Ke et al., *LightGBM: A Highly Efficient Gradient Boosting Decision Tree*, NeurIPS 2017 ([paper](https://papers.nips.cc/paper_files/paper/2017/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html)).
+- **History features:** a trip's and stop's own means and rates are shrunk toward their wider group (trip → route at the same start hour → route-direction → whole system): `(sum + K·prior) / (n + K)` with `K = 20` in [model/features.py](model/features.py). That is additive smoothing / empirical-Bayes shrinkage; the idea goes back to Stein estimation, Efron & Morris, *Data Analysis Using Stein's Estimator and its Generalizations*, JASA 70(350), 1975 ([doi](https://doi.org/10.1080/01621459.1975.10479864)).
+- **Standards:** [GTFS Schedule](https://gtfs.org/schedule/reference/) for the timetable and trip ids; [GTFS-Realtime](https://gtfs.org/realtime/reference/) TripUpdates for observations ([collector/collect.py](collector/collect.py)).
+- **Data:** Metro Transit's GTFS-Realtime and static feeds (not affiliated), hourly weather from [Open-Meteo](https://open-meteo.com/) ([CC BY 4.0](https://open-meteo.com/en/license)).
+- **Libraries:** pandas, LightGBM, scikit-learn, gtfs-realtime-bindings (collect and train); plain JavaScript in the browser.
+
+**Similar tools:** [Metro Transit NexTrip](https://www.metrotransit.org/nextrip), [Transit](https://transitapp.com/) and [Citymapper](https://citymapper.com/) show where a bus is and when it will arrive. This plans around how late a scheduled departure usually runs, from three years of trip-level history, with no real-time feed needed.
