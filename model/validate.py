@@ -27,11 +27,6 @@ OBS_COLUMNS = [*RAW_COLUMNS, "date", "rd", "dt", "trip_key", "stop_key", "delay_
 FIRST_DAY = pd.Timestamp("2015-01-01")  # no plausible Twin Cities snapshot is older
 
 
-def _first_bad(df: pd.DataFrame, col: str, lo, hi) -> bool:
-    s = pd.to_numeric(df[col], errors="coerce")
-    return bool(s.notna().any() and ((s < lo) | (s > hi)).any())
-
-
 def check_raw(df: pd.DataFrame, source: str) -> None:
     """One raw snapshot file, as read by features.read_raw()."""
     columns(df, RAW_COLUMNS, str(source))
