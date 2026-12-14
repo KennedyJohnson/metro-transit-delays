@@ -4,7 +4,7 @@ Static Pages site (`docs/`): per-departure delay forecasts for Twin Cities buses
 
 ## Commands
 - Setup: `cd ~/Documents/Github/metro-transit-delays && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` (Python 3.14 locally, 3.15 in CI; node 22 for the parity test)
-- Test (same as `ci.yml`): `cd ~/Documents/Github/metro-transit-delays && .venv/bin/python -m pytest -q tests` (~2.5 min, uses every core; expect `11 passed`)
+- Test (same as `ci.yml`): `cd ~/Documents/Github/metro-transit-delays && .venv/bin/python -m pytest -q tests` (~2.5 min, uses every core; expect `14 passed`). `tests/ablation.py` is a manual synthetic experiment, not part of the suite.
 - Preview: `cd ~/Documents/Github/metro-transit-delays && python3 -m http.server 8000 -d docs`, then `mobile-check http://localhost:8000`
 - Deploy: push to main.
 - Don't run `collector/collect.py` or `model/train.py` locally unless asked: they need the `data` branch snapshots (Actions checks it out to `store/`, `RAW_DIR` points there) and overwrite `docs/data/`.

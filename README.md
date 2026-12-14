@@ -11,7 +11,7 @@ Full-quality video: [media/demo.mp4](media/demo.mp4). It also names the most and
 ## How it works
 
 - **Collect** ([`collector/collect.py`](collector/collect.py), every 15 min in GitHub Actions): reads Metro Transit's GTFS-Realtime TripUpdates, matches each trip's next-stop delay to the static schedule, and stores it on the `data` branch (last 3 years, compacted to Parquet).
-- **Train** ([`model/train.py`](model/train.py), daily): three LightGBM models on individual departures (typical delay, P(5+ min late), P(1+ min early)) using only features known before the day: scheduled hour, day of week, holiday, position along the trip, smoothed route/trip/stop history, the route's past week, and hourly Open-Meteo weather.
+- **Train** ([`model/train.py`](model/train.py), daily): three LightGBM models on individual departures (typical delay, P(5+ min late), P(1+ min early)) using only features known before the day: scheduled hour, day of week, holiday, position along the trip, smoothed route history for the whole day and for the trip's start hour, trip history (shrunk toward that route/hour), stop history including its own late/early rates, the route's past week, and hourly Open-Meteo weather.
 - **Serve** in the browser: models are exported as JSON trees ([`docs/model.js`](docs/model.js)) and features rebuilt in [`docs/features.js`](docs/features.js); a test checks they match Python exactly.
 - **Evaluate:** a 7-day backtest against simple baselines (`docs/data/metrics.json`), and each morning the model the site was serving is scored on the departures it predicted (`docs/data/live.json`).
 

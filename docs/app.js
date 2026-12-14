@@ -151,7 +151,7 @@ async function render() {
   const nowMin = day === localISO(now) ? now.getHours() * 60 + now.getMinutes() : -1;
   const preds = shown.map((trip) => {
     if (!m) return null;
-    const row = featureRow({ dateStr: day, dir, trip, col, stopMean: dirBody.stops[col][2], meta, holidays: cal.holidays, weather: wx });
+    const row = featureRow({ dateStr: day, dir, trip, col, stop: dirBody.stops[col], meta, holidays: cal.holidays, weather: wx });
     return { median: m.median.predict(row), late: m.late.predict(row), early: m.early.predict(row), known: !!trip.h };
   });
 

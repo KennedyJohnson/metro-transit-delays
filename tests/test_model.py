@@ -127,7 +127,7 @@ def test_train_live_and_parity(world):
         trip = next(t for t in dirb["trips"] if t["start"] == o.trip_start_s // 60 and t["t"][col] is not None
                     and body["svc"][t["s"]] == ("WK" if days[-1].dayofweek < 5 else "WE"))
         cases.append({"args": {"dateStr": f"{days[-1]:%Y-%m-%d}", "dir": next(d for d in routes[o.route_id]["dirs"] if d["id"] == o.direction_id),
-                               "trip": trip, "col": col, "stopMean": dirb["stops"][col][2], "meta": meta,
+                               "trip": trip, "col": col, "stop": dirb["stops"][col], "meta": meta,
                                "holidays": cal["holidays"]},
                       "py": [None if np.isnan(v) else v for v in x.to_numpy()]})
     wx_map = {f"{t:%Y-%m-%dT%H:00}": {c: float(r[c]) for c in F.WX} for t, r in wx.set_index("time").iterrows()}
