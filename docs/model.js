@@ -11,7 +11,13 @@ function goesLeft(node, x) {
 }
 
 class TreeModel {
-  constructor({ kind, features, trees }) {
+  constructor({ kind, features, trees } = {}) {
+    // A missing download, a truncated file or a pre-export format must fail here, not walk off the
+    // end of a node array on the first prediction.
+    if (!["binary", "regression"].includes(kind) || !Array.isArray(features) || !features.length
+        || !Array.isArray(trees) || !trees.length || trees.some((t) => !Array.isArray(t) || !t.length)) {
+      throw new Error("model file is incomplete or from an old format");
+    }
     this.kind = kind;
     this.features = features;
     this.trees = trees;

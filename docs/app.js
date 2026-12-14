@@ -32,11 +32,23 @@ function el(tag, props = {}, ...kids) {
 }
 
 // ---------- data ----------
+// A failed model download or an old/corrupt file is not cached: the next render retries it and the
+// page says predictions are unavailable instead of showing blank rows.
 function loadModels() {
   models ??= Promise.all(["median", "late", "early"].map((k) => getJSON(`data/model_${k}.json`)))
-    .then(([m, l, e]) => (m && l && e ? { median: new TreeModel(m), late: new TreeModel(l), early: new TreeModel(e) } : null));
+    .then(([m, l, e]) => {
+      if (!m || !l || !e) throw new Error("model file missing");
+      return { median: new TreeModel(m), late: new TreeModel(l), early: new TreeModel(e) };
+    })
+    .catch((err) => { console.error(err); models = null; return null; });
   return models;
 }
+function showLoadError(text) {
+  const box = $("load-error");
+  box.textContent = text;
+  box.hidden = false;
+}
+const retryTip = () => `Reload the page to retry. Schedules are still current${meta?.updated ? ` (updated ${meta.updated.replace("T", " ").slice(0, 10)})` : ""}.`;
 function loadWeather() {
   const q = "latitude=44.98&longitude=-93.27&timezone=America%2FChicago&forecast_days=8&hourly=" + WEATHER_VARS.join(",");
   weather ??= getJSON(`https://api.open-meteo.com/v1/forecast?${q}`).then((j) => {
@@ -82,7 +94,10 @@ async function chooseRoute(id, dir, stop) {
   $("dir-field").hidden = $("stop-field").hidden = $("when-field").hidden = $("results").hidden = true;
   if (!id) return;
   const body = await routeBody(id);
-  if (!body || sel.r !== id) return;
+  if (!body || sel.r !== id) {
+    if (sel.r === id) showLoadError(`This route's schedule couldn't load. ${retryTip()}`);
+    return;
+  }
   const dirs = Object.entries(body.dirs);
   $("dirs").replaceChildren(...dirs.map(([d, v]) => el("button", { type: "button", role: "radio", textContent: v.name, onclick: () => chooseDir(d) })));
   $("dir-field").hidden = false;
@@ -94,6 +109,7 @@ async function chooseDir(d, stop) {
   const keep = d != null && d === sel.d ? sel.s : null;
   sel.d = d;
   const body = await routeBody(sel.r);
+  if (!body || !body.dirs) { showLoadError(`This route's schedule couldn't load. ${retryTip()}`); return; }
   const keys = Object.keys(body.dirs);
   [...$("dirs").children].forEach((b, i) => b.setAttribute("aria-checked", String(keys[i] === d)));
   if (d == null) { $("stop-field").hidden = $("when-field").hidden = $("results").hidden = true; return; }
@@ -131,6 +147,7 @@ async function render() {
   const token = {};
   render.token = token;
   const body = await routeBody(sel.r);
+  if (!body || !body.dirs?.[sel.d]) { showLoadError(`This route's schedule couldn't load. ${retryTip()}`); return; }
   const dirBody = body.dirs[sel.d];
   const col = dirBody.stops.findIndex((s) => s[0] === sel.s);
   const day = $("day").value;
@@ -148,6 +165,7 @@ async function render() {
   $("more").hidden = deps.length <= WINDOW_COUNT;
 
   const m = meta.model ? await loadModels() : null;
+  if (meta.model && !m) showLoadError(`Delay predictions couldn't load. ${retryTip()}`);
   const wx = m ? await loadWeather() : null;
   if (render.token !== token) return;
   const dir = routeById[sel.r].dirs.find((x) => String(x.id) === sel.d) || {};
@@ -248,8 +266,8 @@ async function init() {
   const notice = $("notice");
   if (!meta || !routes || !cal) {
     notice.hidden = false;
-    notice.textContent = "Schedules haven't been published yet. Check back soon.";
-    $("route").replaceChildren(el("option", { textContent: "Not available yet" }));
+    notice.textContent = "Couldn't load the site data: a file is missing or incomplete. Reload the page to retry.";
+    $("route").replaceChildren(el("option", { textContent: "Not available" }));
     return;
   }
   if (!meta.model) {
@@ -258,7 +276,8 @@ async function init() {
       "You can browse schedules now; delay predictions appear once there's enough history.";
   } else if (meta.stale_since) {
     notice.hidden = false;
-    notice.textContent = "Data collection paused recently, so predictions may be a little out of date.";
+    notice.textContent = `Data collection paused recently (last update ${meta.updated.replace("T", " ").slice(0, 16)}), ` +
+      "so predictions may be a little out of date.";
   }
   $("updated").textContent = `${meta.observations.toLocaleString()} observed departures over ${meta.days_collected} days` +
     (meta.first_day ? ` since ${meta.first_day}` : "") + `. Updated ${meta.updated.replace("T", " ")}.`;

@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 from pandas.tseries.holiday import USFederalHolidayCalendar
 
+import validate  # same directory: raw-file and observation schema checks
+
 TZ = ZoneInfo("America/Chicago")
 
 
@@ -41,15 +43,17 @@ RAW_PATTERNS = ("*.csv", "*.csv.gz", "*.parquet")
 def read_raw(path: Path) -> pd.DataFrame:
     """One day's raw snapshots, from a live .csv, an older .csv.gz or a compacted .parquet, with CSV dtypes."""
     if path.suffix != ".parquet":
-        return pd.read_csv(path, dtype=RAW_DTYPES)
-    df = pd.read_parquet(path)
-    for c in df.columns:
-        if c in RAW_DTYPES or c == "source":
-            df[c] = df[c].astype("str")  # compacted as categories
-        elif c == "ts":
-            df[c] = df[c].astype("int64")
-        else:
-            df[c] = df[c].astype("float64")  # compacted as nullable Int32
+        df = pd.read_csv(path, dtype=RAW_DTYPES)
+    else:
+        df = pd.read_parquet(path)
+        for c in df.columns:
+            if c in RAW_DTYPES or c == "source":
+                df[c] = df[c].astype("str")  # compacted as categories
+            elif c == "ts":
+                df[c] = df[c].astype("int64")
+            else:
+                df[c] = df[c].astype("float64")  # compacted as nullable Int32
+    validate.check_raw(df, path)
     return df
 
 
@@ -94,7 +98,9 @@ def load_obs(raw_dir: Path) -> pd.DataFrame:
     # the ID and key columns repeat a few thousand values millions of times; categories cut memory ~5x
     for c in ["route_id", "trip_id", "stop_id", "start_date", "source", "rd", "dt", "trip_key", "stop_key"]:
         df[c] = df[c].astype("category")
-    return df.reset_index(drop=True)
+    df = df.reset_index(drop=True)
+    validate.check_observations(df)
+    return df
 
 
 def _smooth(g, prior):

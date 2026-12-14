@@ -3,6 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Weekly with no new data: catches a dependency break (or a source/API change) without
+    # waiting for the daily forecast to fail on the site.
+    - cron: "0 7 * * 1"
 permissions:
   contents: read
 jobs:
@@ -17,5 +21,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.lock.txt
+      - run: python -m py_compile model/*.py collector/*.py common/*.py tests/*.py
       - run: python -m pytest -q tests
+      # The committed export has to stay readable by docs/app.js: schema, tree shapes, probabilities.
+      - name: Check the committed site data
+        run: python model/validate.py docs/data
+      - name: Check browser JS
+        run: for f in docs/*.js tests/parity.js; do node --check "$f"; done
