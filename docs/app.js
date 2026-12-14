@@ -24,7 +24,11 @@ function delayText(m) {
   return `${Math.round(m)} min late`;
 }
 function localISO(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
-function routeLabel(r) { return r.short && r.long ? `${r.short} – ${r.long}` : r.short || r.long || r.id; }
+function routeName(r) {
+  if (r.long) return r.long;
+  return /^\d+$/.test(r.short || "") ? `Route ${r.short}` : r.short || r.id;
+}
+const routeLabel = routeName;
 function el(tag, props = {}, ...kids) {
   const n = Object.assign(document.createElement(tag), props);
   n.append(...kids.filter((k) => k != null));
@@ -234,7 +238,7 @@ $("save").addEventListener("click", async () => {
     const body = await routeBody(sel.r);
     const stop = body.dirs[sel.d].stops.find((s) => s[0] === sel.s);
     const r = routeById[sel.r];
-    store.set("trips", [...trips, { ...sel, label: `${r.short || r.long} ${body.dirs[sel.d].name.split(" ")[0]} · ${stop[1]}` }]);
+    store.set("trips", [...trips, { ...sel, label: `${routeName(r)} ${body.dirs[sel.d].name.split(" ")[0]} · ${stop[1]}` }]);
   }
   renderSaved();
   updateSaveButton();
