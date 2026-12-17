@@ -22,10 +22,4 @@ jobs:
         with:
           node-version: "22"
       - run: pip install -r requirements.lock.txt
-      - run: python -m py_compile model/*.py collector/*.py common/*.py tests/*.py
-      - run: python -m pytest -q tests
-      # The committed export has to stay readable by docs/app.js: schema, tree shapes, probabilities.
-      - name: Check the committed site data
-        run: python model/validate.py docs/data
-      - name: Check browser JS
-        run: for f in docs/*.js tests/parity.js; do node --check "$f"; done
+      - run: bash scripts/check.sh
