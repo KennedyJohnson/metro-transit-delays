@@ -19,15 +19,18 @@ def _flatten(node, out):
     return i
 
 
-def dump(booster, kind: str) -> dict:
-    """kind: 'regression' (raw score) or 'binary' (sigmoid)."""
+def dump(booster, kind: str, calibration: dict | None = None) -> dict:
+    """kind: 'regression' (raw score) or 'binary' (sigmoid), optionally Platt-calibrated on held-out scores."""
     d = booster.dump_model()
     trees = []
     for t in d["tree_info"]:
         nodes = []
         _flatten(t["tree_structure"], nodes)
         trees.append(nodes)
-    return {"kind": kind, "features": d["feature_names"], "trees": trees}
+    out = {"kind": kind, "features": d["feature_names"], "trees": trees}
+    if calibration is not None:
+        out["calibration"] = calibration
+    return out
 
 
 class TreeModel:
@@ -37,6 +40,11 @@ class TreeModel:
         self.kind, self.features = dumped["kind"], dumped["features"]
         self.trees = [np.array([[np.nan if v is None else v for v in n] for n in t], dtype=np.float64)
                       for t in dumped["trees"]]
+        cal = dumped.get("calibration")
+        self.slope, self.intercept = (float(cal["slope"]), float(cal["intercept"])) if cal else (1.0, 0.0)
+        if ((self.kind != "binary" and cal is not None)
+                or not (np.isfinite(self.slope) and np.isfinite(self.intercept) and self.slope > 0)):
+            raise ValueError("invalid model calibration")
 
     def predict(self, X: np.ndarray) -> np.ndarray:
         X = np.asarray(X, dtype=np.float64)
@@ -58,4 +66,4 @@ class TreeModel:
                 node[r] = np.where(go_left, left[n], right[n])
                 live = feat[node] != -1
             score += val[node]
-        return 1 / (1 + np.exp(-score)) if self.kind == "binary" else score
+        return 1 / (1 + np.exp(-(self.slope * score + self.intercept))) if self.kind == "binary" else score

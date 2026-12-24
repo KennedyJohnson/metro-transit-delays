@@ -62,6 +62,15 @@ def test_model_with_non_finite_node_fails(tmp_path):
         validate.check_outputs(out)
 
 
+def test_bad_calibration_rejected(tmp_path):
+    out = copy_export(tmp_path)
+    model = json.loads((out / "model_late.json").read_text())
+    model["calibration"] = {"slope": 0.0, "intercept": 0.0}
+    (out / "model_late.json").write_text(json.dumps(model))
+    with pytest.raises(validate.SchemaError, match="calibration slope"):
+        validate.check_outputs(out)
+
+
 def test_probability_outside_unit_interval_is_rejected():
     with pytest.raises(validate.SchemaError, match=r"not a probability"):
         validate._rate(1.2, "live.json: late_share")
