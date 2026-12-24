@@ -110,6 +110,14 @@ def check_model(path: Path, kind: str, features: list[str]) -> int:
     require(list(m["features"]) == list(features),
             f"{where}: features differ from meta.json; export and site code are out of sync")
     require(1 <= len(m["trees"]) <= 5000, f"{where}: {len(m['trees'])} trees is implausible")
+    if "calibration" in m:
+        cal = m["calibration"]
+        require(m["kind"] == "binary", f"{where}: calibration is only for binary models")
+        require(isinstance(cal, dict) and set(cal) == {"slope", "intercept"},
+                f"{where}: calibration must have slope/intercept, got {cal!r}")
+        _finite(cal["slope"], f"{where}: calibration slope")
+        _finite(cal["intercept"], f"{where}: calibration intercept")
+        require(cal["slope"] > 0, f"{where}: calibration slope must be positive")
     for ti, tree in enumerate(m["trees"]):
         require(len(tree) >= 1, f"{where}: tree {ti} has no nodes")
         for ni, node in enumerate(tree):

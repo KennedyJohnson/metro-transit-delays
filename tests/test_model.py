@@ -188,4 +188,6 @@ def test_train_with_row_cap(world, monkeypatch):
     meta = json.loads((tmp / "docs/meta.json").read_text())
     assert meta["model"] is True and meta["observations"] == n_all
     for k in ("median", "late", "early"):
-        assert json.loads((tmp / f"docs/model_{k}.json").read_text())["trees"]
+        model = json.loads((tmp / f"docs/model_{k}.json").read_text())
+        assert model["trees"]
+        assert ("calibration" in model) is (k != "median")

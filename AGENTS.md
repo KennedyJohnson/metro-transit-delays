@@ -4,7 +4,7 @@ Static Pages site (`docs/`): per-departure delay forecasts for Twin Cities buses
 
 ## Commands
 - Setup: `cd ~/Documents/Github/metro-transit-delays && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt` (Python 3.14 locally, 3.15 in CI; node 22 for the parity test)
-- Checks (also CI): `cd ~/Documents/Github/metro-transit-delays && bash scripts/check.sh` — pytest, `model/validate.py docs/data` and JS syntax. Pytest takes ~3 min and uses every core; expect `29 passed`, and check.sh defaults `OMP_NUM_THREADS=4` because LightGBM's spin-waiting makes the suite take hours when a desktop reports more cores than it can run. `tests/ablation.py` is a manual synthetic experiment, not part of the suite.
+- Checks (also CI): `cd ~/Documents/Github/metro-transit-delays && bash scripts/check.sh` — pytest, `model/validate.py docs/data` and JS syntax. Pytest takes ~3 min and uses every core; expect `33 passed`, and check.sh defaults `OMP_NUM_THREADS=4` because LightGBM's spin-waiting makes the suite take hours when a desktop reports more cores than it can run. `tests/ablation.py` is a manual synthetic experiment, not part of the suite.
 - Check a committed export without retraining: `.venv/bin/python model/validate.py docs/data` (schema, tree shapes, finite probabilities; CI runs it).
 - Preview: `cd ~/Documents/Github/metro-transit-delays && python3 -m http.server 8000 -d docs`, then `mobile-check http://localhost:8000`
 - Deploy: push to main.

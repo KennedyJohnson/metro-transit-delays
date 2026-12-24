@@ -21,6 +21,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 import requests
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,6 +42,7 @@ TARGETS = {"median": ("delay_min", dict(objective="l1"), "regression"),
            "late": ("late", dict(objective="binary"), "binary"),
            "early": ("early", dict(objective="binary"), "binary")}
 ROUNDS = 300
+HALF_LIFE_DAYS = 180  # training rows decay by half this far from the newest day, to follow drift/season changes
 WX_BLANK = 0.15  # train some rows without weather, for days the forecast can't reach
 # Keeps the daily job bounded as up to 3 years of snapshots pile up (~19k usable observations a day, ~21M at the
 # 3-year cap): fit on an even random sample across the whole retained window, so every season is represented.
@@ -114,10 +116,60 @@ def get_weather(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame | None:
     return w.assign(time=pd.to_datetime(w.time))
 
 
-def fit(X, y, params):
+def recency_weights(dates, ref):
+    """Exponential time-decay sample weights: a row HALF_LIFE_DAYS older than ref counts half as much."""
+    age = (pd.Timestamp(ref) - pd.to_datetime(dates)).dt.days.clip(lower=0).to_numpy(dtype=float)
+    return np.power(0.5, age / HALF_LIFE_DAYS)
+
+
+def fit(X, y, params, weight=None):
     X = X.copy()
     X.loc[np.random.default_rng(1).random(len(X)) < WX_BLANK, F.WX] = np.nan
-    return lgb.train(BASE | params, lgb.Dataset(X, y), ROUNDS)
+    return lgb.train(BASE | params, lgb.Dataset(X, y, weight=weight), ROUNDS)
+
+
+def fit_calibrator(scores, y):
+    """Platt scaling on held-out raw scores: p = sigmoid(slope * score + intercept), fit by log loss.
+    Corrects the systematic over/under-confidence gradient-boosted probabilities show on new days."""
+    z, y = np.asarray(scores, dtype=float).reshape(-1, 1), np.asarray(y, dtype=int)
+    if len(y) < 100 or y.min() == y.max():
+        return {"slope": 1.0, "intercept": 0.0}
+    try:
+        m = LogisticRegression(C=1e6, max_iter=1000).fit(z, y)
+    except ValueError:
+        return {"slope": 1.0, "intercept": 0.0}
+    slope, intercept = float(m.coef_[0, 0]), float(m.intercept_[0])
+    if not (np.isfinite(slope) and np.isfinite(intercept) and slope > 0):
+        return {"slope": 1.0, "intercept": 0.0}
+    return {"slope": round(slope, 6), "intercept": round(intercept, 6)}
+
+
+def apply_calibration(scores, calibration):
+    z = calibration["slope"] * np.asarray(scores, dtype=float) + calibration["intercept"]
+    return 1 / (1 + np.exp(-z))
+
+
+def binary_prob(booster, X, calibration=None):
+    z = booster.predict(X, raw_score=True)
+    return apply_calibration(z, calibration) if calibration is not None else 1 / (1 + np.exp(-z))
+
+
+def crossfit_calibration(scores, y, dates, folds=2):
+    """Cross-fit Platt calibration across holdout days, so backtest scores stay honest while the exported
+    calibrator can use the whole holdout. Days are the folds; a day's outcomes never calibrate its own score."""
+    scores, y = np.asarray(scores, dtype=float), np.asarray(y, dtype=int)
+    day = pd.to_datetime(pd.Series(dates))
+    days = np.sort(pd.unique(day))
+    if len(days) < 2 or len(y) < 100:
+        return apply_calibration(scores, fit_calibrator(scores, y))
+    fold_of = pd.Series(np.arange(len(days)) % folds, index=days)
+    fold = fold_of.loc[day.to_numpy()].to_numpy()
+    out = np.empty(len(y))
+    for k in range(folds):
+        m = fold == k
+        if m.any():
+            out[m] = apply_calibration(scores[m], fit_calibrator(scores[~m], y[~m]))
+    return out
 
 
 def evaluate(df, X, preds) -> dict:
@@ -299,8 +351,18 @@ def main():
     rows = train_sample(tr)
     Xtr = F.oof_stats_features(tr, rec, weather, rows=rows)
     Xte = F.build(te, F.stats(tr), rec, weather)
-    bt_models = {k: fit(Xtr, tr.loc[Xtr.index, col], p) for k, (col, p, _) in TARGETS.items()}
-    bt = evaluate(te, Xte, {k: m.predict(Xte) for k, m in bt_models.items()})
+    wtr = recency_weights(tr.loc[Xtr.index, "date"], tr.date.max())
+    bt_models = {k: fit(Xtr, tr.loc[Xtr.index, col], p, wtr) for k, (col, p, _) in TARGETS.items()}
+    # fit each probability model's Platt calibrator on the backtest holdout the model never trained on
+    cal, preds = {}, {}
+    for k, (col, _, kind) in TARGETS.items():
+        if kind == "binary":
+            scores, y = bt_models[k].predict(Xte, raw_score=True), te[col].to_numpy()
+            cal[k] = fit_calibrator(scores, y)  # full holdout, for the model exported below
+            preds[k] = crossfit_calibration(scores, y, te.date)  # honest scores for the backtest table
+        else:
+            preds[k] = bt_models[k].predict(Xte)
+    bt = evaluate(te, Xte, preds)
     bt["test_days"] = [f"{pd.Timestamp(split):%Y-%m-%d}", f"{hist.date.max():%Y-%m-%d}"]
     imp = pd.Series(bt_models["median"].feature_importance("gain"), index=F.FEATURES)
     bt["importance_median"] = (imp / imp.sum()).round(4).sort_values(ascending=False).to_dict()
@@ -309,8 +371,9 @@ def main():
 
     # final models on everything complete (today is still partial)
     X = F.oof_stats_features(hist, rec, weather, rows=train_sample(hist))
+    w = recency_weights(hist.loc[X.index, "date"], hist.date.max())
     for k, (col, p, kind) in TARGETS.items():
-        write(f"model_{k}.json", trees.dump(fit(X, hist.loc[X.index, col], p), kind))
+        write(f"model_{k}.json", trees.dump(fit(X, hist.loc[X.index, col], p, w), kind, cal.get(k)))
     st = F.stats(hist)
     last = hist.date.max()
     rec_now = rec.xs(last + pd.Timedelta(days=1), level="date") if (last + pd.Timedelta(days=1)) in rec.index.get_level_values("date") else pd.Series(dtype=float)
