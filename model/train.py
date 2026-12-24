@@ -218,6 +218,10 @@ def published_stats() -> tuple[dict, pd.Series] | None:
     st = {"global": meta["global"], "rd": pd.DataFrame.from_dict(rd, orient="index"),
           "trip": pd.DataFrame.from_dict(trip, orient="index", columns=["delay_min", "late", "early", "n"]),
           "stop": pd.DataFrame.from_dict(stop, orient="index", columns=list(F.TARGETS))}
+    # Older published route files store 3-field stop rows; missing fields become None and make pandas
+    # object columns, which breaks np.isnan in features.build() (and deadlocks the next export).
+    for table in ("rd", "trip", "stop"):
+        st[table] = st[table].apply(pd.to_numeric, errors="coerce")
     return st, pd.Series(rec, dtype=float)
 
 

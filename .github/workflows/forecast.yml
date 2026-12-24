@@ -79,12 +79,31 @@ jobs:
       - uses: actions/github-script@v9
         with:
           script: |
-            await github.rest.issues.create({
-              ...context.repo,
-              title: `Daily forecast failed (${new Date().toISOString().slice(0,10)})`,
-              body: `Predictions and schedules on the site are going stale, or the collector has stopped.\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              labels: ['stale-data'],
-            });
+            const title = 'Daily forecast failed';
+            const body = `Predictions and schedules on the site may be going stale.\n\nLast run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const open = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'stale-data', per_page: 50 });
+            const existing = open.data.find((i) => i.title.startsWith(title));
+            if (existing) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body });
+            } else {
+              await github.rest.issues.create({ ...context.repo, title, body, labels: ['stale-data'] });
+            }
+
+  alert-on-success:
+    needs: forecast
+    if: success()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const open = await github.rest.issues.listForRepo({ ...context.repo, state: 'open', labels: 'stale-data', per_page: 50 });
+            for (const issue of open.data.filter((i) => i.title.startsWith('Daily forecast failed'))) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: `Recovered: forecast run succeeded.\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}` });
+              await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+            }
 
   # GitHub disables cron workflows after 60 days without repo activity. The collector restarts
   # itself and commits constantly, but re-enable both crons daily in case that chain ever stops.

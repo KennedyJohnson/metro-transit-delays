@@ -142,6 +142,25 @@ def test_train_live_and_parity(world):
         np.testing.assert_allclose(js["preds"][k], py, rtol=1e-9, atol=1e-12)
 
 
+def test_published_stats_coerces_legacy_stop_rows(tmp_path, monkeypatch):
+    # Old exports have 3-field stop rows [id, name, mean]; late/early default to None and must stay numeric.
+    routes = {"routes": [{"id": "2", "file": "2", "dirs": [{"id": 0, "mean": 1.0, "late": 0.1, "early": 0.1}]}]}
+    meta = {"model": True, "global": {"delay_min": 1.0, "late": 0.1, "early": 0.1}}
+    body = {"dirs": {"0": {"stops": [["s1", "Stop 1", 3.0], ["s2", "Stop 2", None], ["s3", "Stop 3", 4.0, 0.2, 0.1]],
+                           "trips": []}}}
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes.json").write_text(json.dumps(routes))
+    (tmp_path / "meta.json").write_text(json.dumps(meta))
+    (tmp_path / "routes/2.json").write_text(json.dumps(body))
+    monkeypatch.setattr(train, "OUT", tmp_path)
+    st, _ = train.published_stats()
+    stop = st["stop"]
+    assert all(pd.api.types.is_numeric_dtype(stop[c]) for c in F.TARGETS)
+    assert pd.isna(stop.loc["2|0|s1", "late"])  # None -> NaN, safe for np.isnan
+    np.testing.assert_array_equal(np.isnan(stop["late"].to_numpy()), [True, False])
+    assert stop.loc["2|0|s3", "late"] == pytest.approx(0.2)
+
+
 def monkeypatch_out(path):
     train.OUT = path
 
