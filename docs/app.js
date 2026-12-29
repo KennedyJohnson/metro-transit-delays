@@ -55,16 +55,23 @@ function showLoadError(text) {
 const retryTip = () => `Reload the page to retry. Schedules are still current${meta?.updated ? ` (updated ${meta.updated.replace("T", " ").slice(0, 10)})` : ""}.`;
 function loadWeather() {
   const q = "latitude=44.98&longitude=-93.27&timezone=America%2FChicago&forecast_days=8&hourly=" + WEATHER_VARS.join(",");
-  weather ??= getJSON(`https://api.open-meteo.com/v1/forecast?${q}`).then((j) => {
-    if (!j?.hourly) return null;
-    const out = {};
-    j.hourly.time.forEach((t, i) => { out[t] = Object.fromEntries(WEATHER_VARS.map((k) => [k, j.hourly[k][i]])); });
-    return out;
-  });
+  if (!weather) {
+    weather = getJSON(`https://api.open-meteo.com/v1/forecast?${q}`).then((j) => {
+      if (!j?.hourly) { weather = null; return null; }
+      const out = {};
+      j.hourly.time.forEach((t, i) => { out[t] = Object.fromEntries(WEATHER_VARS.map((k) => [k, j.hourly[k][i]])); });
+      return out;
+    });
+  }
   return weather;
 }
 function routeBody(id) {
-  bodies[id] ??= getJSON(`data/routes/${routeById[id].file}.json`);
+  if (!bodies[id]) {
+    bodies[id] = getJSON(`data/routes/${routeById[id].file}.json`).then((v) => {
+      if (!v) delete bodies[id]; // don't cache a failed fetch forever
+      return v;
+    });
+  }
   return bodies[id];
 }
 
@@ -152,6 +159,7 @@ async function render() {
   render.token = token;
   const body = await routeBody(sel.r);
   if (!body || !body.dirs?.[sel.d]) { showLoadError(`This route's schedule couldn't load. ${retryTip()}`); return; }
+  $("load-error").hidden = true;
   const dirBody = body.dirs[sel.d];
   const col = dirBody.stops.findIndex((s) => s[0] === sel.s);
   const day = $("day").value;
