@@ -1,7 +1,7 @@
 # Full resolved environment captured with 'pip freeze' on .venv (Python 3.14.4), 2026-10-27.
 # Reference snapshot: requirements.txt holds the pinned direct dependencies.
 certifi==2026.10.23
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
 cloudpickle==3.1.2
 gtfs-realtime-bindings==3.0.0
 idna==3.20
